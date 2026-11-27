@@ -417,7 +417,7 @@ a { color: inherit; }
   var VIDEOS = [], WORDS = [], WMAP = {};
   var tab = 'learn';
   var L = { mode: 'pick', queue: [], shown: false, held: false, total: 0, done: 0, first: {}, vid: null, prev: 0 };
-  var R = { mode: 'home', queue: [], shown: false, total: 0, done: 0, outcomes: {}, prev: 0 };
+  var R = { mode: 'home', queue: [], shown: false, held: false, total: 0, done: 0, outcomes: {}, prev: 0 };
   var listFilter = 'all', listQuery = '', openGroups = {}, openWord = null, groupsInit = false;
   var loadTimer = null;
   var cardAnim = null, busy = false, animId = null, lastDue = -1;
@@ -1008,7 +1008,7 @@ a { color: inherit; }
     var pool = early ? learningList().sort(function (a, b) { return a.due - b.due; }) : dueList(now);
     var q = shuffle(pool.slice(0, BATCH).map(function (w) { return w.id; }));
     if (!q.length) { renderView(); return; }
-    R = { mode: 'session', queue: q, shown: false, total: q.length, done: 0, outcomes: {}, prev: 0 };
+    R = { mode: 'session', queue: q, shown: false, held: false, total: q.length, done: 0, outcomes: {}, prev: 0 };
     cardAnim = 'enter';
     renderView();
     playEnter();
@@ -1019,8 +1019,10 @@ a { color: inherit; }
     var an = takeAnim();
     var pct = R.total ? Math.round(R.done / R.total * 100) : 0;
     view.innerHTML = barHTML('复习进度', R.done, R.total, R.prev) + cardHTML(w, R.shown, 'r-show', an) +
-      '<div class="actions three"><button class="btn k-no" data-act="r-no">不认识</button><button class="btn k-fz" data-act="r-fuzzy">模糊</button><button class="btn go" data-act="r-yes">认识</button></div>' +
-      '<p class="legend">认识升一档 · 模糊退一档 · 不认识回到第一档</p>' +
+      (R.held
+        ? '<div class="actions"><button class="btn k-no wide" data-act="r-next">记住了，继续</button></div><p class="legend">已按「不认识」记录，这个词稍后还会再出现。</p>'
+        : '<div class="actions three"><button class="btn k-no" data-act="r-no">不认识</button><button class="btn k-fz" data-act="r-fuzzy">模糊</button><button class="btn go" data-act="r-yes">认识</button></div>' +
+          '<p class="legend">认识升一档 · 模糊退一档 · 不认识回到第一档</p>') +
       '<button class="link" data-act="review-home">先到这里，回到复习首页</button>';
     growBars();
     R.prev = pct;
@@ -1067,6 +1069,23 @@ a { color: inherit; }
     L.shown = false; L.held = false;
     renderView();
   }
+  function reviewHold() {
+    var id = R.queue[0], w = WMAP[id];
+    if (!w) return;
+    if (!(id in R.outcomes)) {
+      R.outcomes[id] = 'no';
+      var now = Date.now();
+      save(id, { lastReviewed: now, reviews: (w.reviews || 0) + 1, log: logAdd(w, now, 'no', 'review'), stage: 0, due: now + INTERVALS[0], misses: (w.misses || 0) + 1 });
+    }
+    R.shown = true; R.held = true; cardAnim = 'reveal';
+    renderView();
+  }
+  function reviewNext() {
+    var id = R.queue.shift();
+    if (id) R.queue.splice(Math.min(3, R.queue.length), 0, id);
+    R.shown = false; R.held = false;
+    renderView();
+  }
   function reviewRate(r) {
     var id = R.queue.shift(), w = WMAP[id];
     if (!w) { renderView(); return; }
@@ -1088,7 +1107,7 @@ a { color: inherit; }
     }
     if (r === 'no') R.queue.splice(Math.min(3, R.queue.length), 0, id);
     else R.done++;
-    R.shown = false;
+    R.shown = false; R.held = false;
     if (!R.queue.length) R.mode = 'done';
     renderView();
   }
@@ -1116,7 +1135,8 @@ a { color: inherit; }
     else if (a === 'r-show') { R.shown = true; cardAnim = 'reveal'; renderView(); }
     else if (a === 'r-yes') flyOut('right', function () { cardAnim = 'enter'; reviewRate('yes'); });
     else if (a === 'r-fuzzy') flyOut('up', function () { cardAnim = 'enter'; reviewRate('fuzzy'); });
-    else if (a === 'r-no') flyOut('left', function () { cardAnim = 'enter'; reviewRate('no'); });
+    else if (a === 'r-no') { if (!R.shown) reviewHold(); else flyOut('left', function () { cardAnim = 'enter'; reviewRate('no'); }); }
+    else if (a === 'r-next') flyOut('left', function () { cardAnim = 'enter'; reviewNext(); });
     else if (a === 'review-home') { R.mode = 'home'; tab = 'review'; cardAnim = null; renderView(); playEnter(); }
     else if (a === 'go-data') { tab = 'data'; renderView(); playEnter(); }
     else if (a === 'export-file') exportFile();
